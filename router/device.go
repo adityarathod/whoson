@@ -71,6 +71,10 @@ func (c *Client) Devices() ([]Device, error) {
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 
+	if isLoginRedirect(body) {
+		return nil, ErrNotAuthenticated
+	}
+
 	return parseNetworkmapd(body)
 }
 

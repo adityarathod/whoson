@@ -1,13 +1,20 @@
 package router
 
 import (
+	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"time"
 )
+
+// ErrNotAuthenticated indicates the router returned a login redirect instead
+// of the requested page.
+var ErrNotAuthenticated = errors.New("router session expired or not authenticated")
 
 // Client manages an authenticated session with an ASUS router.
 type Client struct {
@@ -17,16 +24,31 @@ type Client struct {
 
 // New returns a Client for the router at baseURL (e.g. "http://192.168.50.1").
 func New(baseURL string) *Client {
+	return NewWithTransport(baseURL, nil)
+}
+
+// NewWithTransport returns a Client using a custom http.RoundTripper (useful for testing).
+func NewWithTransport(baseURL string, rt http.RoundTripper) *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{
-		baseURL: baseURL,
+		baseURL: strings.TrimRight(baseURL, "/"),
 		http: &http.Client{
-			Jar: jar,
+			Jar:       jar,
+			Transport: rt,
+			Timeout:   15 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		},
 	}
+}
+
+func isLoginRedirect(body []byte) bool {
+	if !bytes.Contains(body, []byte("Main_Login.asp")) {
+		return false
+	}
+	return bytes.Contains(body, []byte("location.href")) ||
+		bytes.Contains(body, []byte("login_authorization"))
 }
 
 // Login authenticates with the router and stores the session cookie.

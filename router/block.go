@@ -40,6 +40,9 @@ func (c *Client) fetchMultifilter() (*multifilterState, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isLoginRedirect(body) {
+		return nil, ErrNotAuthenticated
+	}
 
 	// htmlDecode replaces HTML entities used by the router for > and <.
 	htmlDecode := func(s string) string {

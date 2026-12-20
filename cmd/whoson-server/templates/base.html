@@ -417,7 +417,205 @@ button:disabled { opacity: .3; cursor: default; }
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.btn-track {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+}
+.btn-track:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-bright);
+}
+.btn-track.is-on {
+  background: var(--accent-glow);
+  color: var(--accent);
+  border-color: rgba(224,122,48,.45);
+}
+.track-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+.btn-track.is-on .track-dot {
+  background: var(--accent);
+  box-shadow: 0 0 4px var(--accent);
+}
+
+/* ── Domain tracking panel ────────────────────────────── */
+.domain-panel {
+  border-top: 1px solid var(--border);
+  padding: .55rem .875rem .6rem;
+  background: rgba(7,9,14,.45);
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+}
+
+.domain-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.domain-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.domain-title {
+  font-size: .5625rem;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.domain-window {
+  font-size: .5rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: .05rem .3rem;
+}
+
+.domain-limit-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  font-size: .5625rem;
+  color: var(--text-dim);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.domain-limit-select {
+  font-family: inherit;
+  font-size: .5875rem;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: .1rem .25rem;
+  outline: none;
+  cursor: pointer;
+}
+.domain-limit-select:focus { border-color: var(--border-bright); }
+
+.domain-list {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+}
+
+.domain-list-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: .5rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding-bottom: .15rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.domain-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6rem;
+  font-size: .6875rem;
+  line-height: 1.35;
+}
+
+.domain-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.domain-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.domain-empty {
+  font-size: .625rem;
+  color: var(--text-dim);
+  padding: .2rem 0;
+}
+
+.domain-coverage {
+  font-size: .5875rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .4rem;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: .35rem;
+}
+
+.coverage-unknown {
+  color: var(--accent);
+}
+
+.inferred-section {
+  border-top: 1px dashed var(--border);
+  padding-top: .35rem;
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+}
+
+.inferred-title {
+  font-size: .5rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.inferred-sub {
+  font-size: .5625rem;
+  color: var(--text-dim);
+  line-height: 1.3;
+}
+
+.inferred-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6rem;
+  font-size: .625rem;
+  color: var(--text-muted);
+}
+
+.domain-note {
+  font-size: .5625rem;
+  color: var(--text-dim);
+  line-height: 1.35;
 }
 
 .redacted {

@@ -31,6 +31,7 @@
     </div>
   </div>
   <div class="card-footer">
+    <button class="btn-track" data-track-mac="{{.MAC}}" data-name="{{if .Name}}{{.Name}}{{else}}{{.MAC}}{{end}}" aria-pressed="false"><span class="track-dot"></span>Track Domains</button>
     {{- if .Blocked}}
     <button class="btn-unblock" data-mac="{{.MAC}}" data-name="{{if .Name}}{{.Name}}{{else}}{{.MAC}}{{end}}" data-op="unblock">Unblock</button>
     {{- else}}
