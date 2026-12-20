@@ -516,6 +516,20 @@ func TestMissingAmbiguousExpiredDNSAndPTRSeparation(t *testing.T) {
 		t.Fatalf("unexpected coverage: %+v", rep.Coverage)
 	}
 
+	// Unattributed destination IPs (ambiguous, IP-only, expired-TTL) must be listed separately.
+	if len(rep.UnattributedIPs) != 3 {
+		t.Fatalf("expected 3 unattributed IPs, got %+v", rep.UnattributedIPs)
+	}
+	gotIPs := map[string]int{}
+	for _, entry := range rep.UnattributedIPs {
+		gotIPs[entry.IP] = entry.Count
+	}
+	for _, wantIP := range []string{"198.51.100.50", "203.0.113.77", "192.0.2.88"} {
+		if gotIPs[wantIP] != 1 {
+			t.Fatalf("expected unattributed IP %s count=1, got %+v", wantIP, rep.UnattributedIPs)
+		}
+	}
+
 	// PTR hostnames and router-emitted hostnames MUST appear ONLY in InferredServers, never Domains.
 	if len(rep.InferredServers) != 4 {
 		t.Fatalf("expected 4 separate inferred PTR servers, got %+v", rep.InferredServers)

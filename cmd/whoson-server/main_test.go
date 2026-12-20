@@ -227,6 +227,9 @@ Apr 21 14:00:00 dnsmasq[100]: reply untracked-iot.example is 198.51.100.99
 	if report.Coverage.TotalConnections != 4 || report.Coverage.Attributed != 3 || report.Coverage.Unknown != 1 {
 		t.Fatalf("unexpected coverage: %+v", report.Coverage)
 	}
+	if len(report.UnattributedIPs) != 1 || report.UnattributedIPs[0].IP != "203.0.113.40" || report.UnattributedIPs[0].Count != 1 {
+		t.Fatalf("expected unattributed IP 203.0.113.40 in report, got %+v", report.UnattributedIPs)
+	}
 	if len(report.InferredServers) != 1 || report.InferredServers[0].Host != "shared-edge.cdn.example" {
 		t.Fatalf("expected PTR server separate in InferredServers, got %+v", report.InferredServers)
 	}
@@ -302,7 +305,7 @@ function mkEl(id) {
     querySelectorAll: () => [],
   };
 }
-['loader','error','stat-total','stat-online','stat-offline','stat-blocked','nav-online','nav-total','search','grid','display-mode-btn','refresh-btn']
+['loader','error','stat-total','stat-online','stat-offline','stat-blocked','nav-online','nav-total','search','grid','display-mode-btn','refresh-btn','tracking-footnote']
   .forEach(id => { elements[id] = mkEl(id); });
 
 global.document = {
@@ -329,18 +332,23 @@ global.fetch = async (url) => {
 
 (async () => {
   await loadTracking();
-  // Normal mode: domain ranking and separate PTR host are rendered.
+  // Normal mode: domain ranking, unattributed IP, and separate PTR host are rendered; no per-card caveat note.
   assert(elements.grid.innerHTML.includes('frequent.example'), 'normal mode should show tracked domain');
+  assert(elements.grid.innerHTML.includes('203.0.113.40'), 'normal mode should show unattributed IP');
   assert(elements.grid.innerHTML.includes('shared-edge.cdn.example'), 'normal mode should show separate PTR host');
   assert(elements.grid.innerHTML.includes('Top Domains'), 'normal mode should show Top Domains panel');
+  assert(!elements.grid.innerHTML.includes('Background requests count'), 'caveat must not repeat on every card');
+  assert.strictEqual(elements['tracking-footnote'].style.display, 'block', 'page footnote should show once when tracking');
 
-  // Enable Display Mode: domain list and PTR hosts MUST be completely hidden and not fetched.
+  // Enable Display Mode: domain list, unattributed IPs, and PTR hosts MUST be completely hidden and not fetched.
   fetchedURLs.length = 0;
   await toggleDisplayMode();
   assert(!elements.grid.innerHTML.includes('frequent.example'), 'display mode leaked tracked domain');
   assert(!elements.grid.innerHTML.includes('secondary.example'), 'display mode leaked tracked domain');
+  assert(!elements.grid.innerHTML.includes('203.0.113.40'), 'display mode leaked unattributed IP');
   assert(!elements.grid.innerHTML.includes('shared-edge.cdn.example'), 'display mode leaked PTR host');
   assert(!elements.grid.innerHTML.includes('data-domain-panel'), 'display mode must hide domain panel');
+  assert.strictEqual(elements['tracking-footnote'].style.display, 'none', 'footnote should hide in display mode');
   await loadTrackedReports();
   assert.strictEqual(fetchedURLs.filter(u => u.endsWith('/domains')).length, 0, 'display mode must not fetch /domains');
 

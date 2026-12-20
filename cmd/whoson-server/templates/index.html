@@ -49,6 +49,9 @@
   <div class="device-grid" id="grid">
     {{range .Devices}}{{template "device-card" .}}{{end}}
   </div>
+  <div class="dashboard-footnote" id="tracking-footnote" style="display:none">
+    Domain tracking counts distinct outbound connections observed per poll window (background requests count; short connections between polls may be missed). PTR server hosts are reverse-DNS only and may be shared across unrelated domains.
+  </div>
 </div>
 
 <script>
@@ -376,7 +379,7 @@ function renderCoverage(cov) {
 }
 
 function renderDomainPanel(d, status) {
-  // Never render tracked domains or inferred server hosts in Display Mode.
+  // Never render tracked domains, unattributed IPs, or inferred server hosts in Display Mode.
   if (privacyMode || !status || !status.enabled) return '';
 
   const key = normMAC(d.mac);
@@ -386,16 +389,14 @@ function renderDomainPanel(d, status) {
   const isPending = !!trackingPending[key];
 
   let listHTML = '<div class="domain-empty">Loading…</div>';
+  let extraIPsHTML = '';
   let coverageHTML = '';
   let inferredHTML = '';
-  let noteText = 'Counts distinct outbound connections observed per poll window. Background requests count; short connections that open and close between polls may be missed.';
 
   if (report) {
-    noteText = report.note || noteText;
     const domains = report.domains || [];
-    if (domains.length === 0) {
-      listHTML = `<div class="domain-empty">No attributed domains in the last ${esc(windowLabel)}.</div>`;
-    } else {
+    const ips = report.unattributed_ips || [];
+    if (domains.length > 0) {
       listHTML = `
         <div class="domain-list">
           <div class="domain-list-head"><span>Domain</span><span>Connections</span></div>
@@ -405,6 +406,29 @@ function renderDomainPanel(d, status) {
               <span class="domain-count">${item.count}</span>
             </div>`).join('')}
         </div>`;
+      if (ips.length > 0) {
+        extraIPsHTML = `
+          <div class="inferred-section">
+            <div class="inferred-title">Unattributed IPs (no DNS)</div>
+            ${ips.map(item => `
+              <div class="inferred-row">
+                <span class="domain-name" title="${esc(item.ip)}">${esc(item.ip)}</span>
+                <span class="domain-count">${item.count}</span>
+              </div>`).join('')}
+          </div>`;
+      }
+    } else if (ips.length > 0) {
+      listHTML = `
+        <div class="domain-list">
+          <div class="domain-list-head"><span>IP (no DNS)</span><span>Connections</span></div>
+          ${ips.map(item => `
+            <div class="domain-row">
+              <span class="domain-name" title="${esc(item.ip)}">${esc(item.ip)}</span>
+              <span class="domain-count">${item.count}</span>
+            </div>`).join('')}
+        </div>`;
+    } else {
+      listHTML = `<div class="domain-empty">No outbound connections in the last ${esc(windowLabel)}.</div>`;
     }
 
     coverageHTML = renderCoverage(report.coverage);
@@ -413,8 +437,7 @@ function renderDomainPanel(d, status) {
     if (inferred.length > 0) {
       inferredHTML = `
         <div class="inferred-section">
-          <div class="inferred-title">Inferred server hosts (PTR)</div>
-          <div class="inferred-sub">Reverse DNS only — shared IPs may serve multiple unrelated domains.</div>
+          <div class="inferred-title" title="Reverse DNS only — shared IPs may serve multiple unrelated domains">Inferred server hosts (PTR)</div>
           ${inferred.map(item => `
             <div class="inferred-row">
               <span class="domain-name" title="${esc(item.host)}">${esc(item.host)}</span>
@@ -439,9 +462,9 @@ function renderDomainPanel(d, status) {
       </label>
     </div>
     ${listHTML}
+    ${extraIPsHTML}
     ${coverageHTML}
     ${inferredHTML}
-    <div class="domain-note">${esc(noteText)}</div>
   </div>`;
 }
 
@@ -514,6 +537,11 @@ function render() {
   updateStats();
   const list = visibleDevices();
   const grid = document.getElementById('grid');
+  const footnote = document.getElementById('tracking-footnote');
+  if (footnote) {
+    const anyTracking = !privacyMode && Object.values(trackingByMAC).some(s => s && s.enabled);
+    footnote.style.display = anyTracking ? 'block' : 'none';
+  }
   if (list.length === 0) {
     grid.innerHTML = '<div class="empty-state">No devices match</div>';
     return;

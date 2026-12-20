@@ -29,6 +29,7 @@ type Config struct {
 	DefaultLimit                int
 	MaxLimit                    int
 	MaxDomainsPerDevice         int
+	MaxUnattributedIPsPerDevice int
 	MaxInferredServersPerDevice int
 	ClockSkew                   time.Duration
 	Now                         func() time.Time
@@ -66,6 +67,9 @@ func (c Config) withDefaults() Config {
 	if c.MaxDomainsPerDevice <= 0 {
 		c.MaxDomainsPerDevice = 100
 	}
+	if c.MaxUnattributedIPsPerDevice <= 0 {
+		c.MaxUnattributedIPsPerDevice = c.MaxDomainsPerDevice
+	}
 	if c.MaxInferredServersPerDevice <= 0 {
 		c.MaxInferredServersPerDevice = 32
 	}
@@ -89,6 +93,13 @@ type TrackingStatus struct {
 type DomainCount struct {
 	Domain string `json:"domain"`
 	Count  int    `json:"count"`
+}
+
+// IPCount is a ranked destination IP entry for outbound connections whose
+// domain could not be attributed (missing or ambiguous DNS evidence).
+type IPCount struct {
+	IP    string `json:"ip"`
+	Count int    `json:"count"`
 }
 
 // InferredServerCount is a reverse-DNS (PTR) server hostname entry, kept
@@ -117,6 +128,7 @@ type DeviceReport struct {
 	WindowSeconds   int64                 `json:"window_seconds"`
 	WindowLabel     string                `json:"window_label"`
 	Domains         []DomainCount         `json:"domains"`
+	UnattributedIPs []IPCount             `json:"unattributed_ips,omitempty"`
 	InferredServers []InferredServerCount `json:"inferred_servers,omitempty"`
 	Coverage        Coverage              `json:"coverage"`
 	Note            string                `json:"note"`
@@ -346,6 +358,7 @@ func (t *Tracker) Report(mac string, limitOverride int) DeviceReport {
 
 	cutoff := now.Add(-t.cfg.Window)
 	domainTotals := make(map[string]int)
+	ipTotals := make(map[string]int)
 	inferredTotals := make(map[string]int)
 	var attributed, ambiguous, noDNS int
 
@@ -358,6 +371,9 @@ func (t *Tracker) Report(mac string, limitOverride int) DeviceReport {
 		noDNS += b.NoDNS
 		for dom, cnt := range b.Domains {
 			domainTotals[dom] += cnt
+		}
+		for ip, cnt := range b.UnattributedIPs {
+			ipTotals[ip] += cnt
 		}
 		for host, cnt := range b.InferredServers {
 			inferredTotals[host] += cnt
@@ -380,6 +396,25 @@ func (t *Tracker) Report(mac string, limitOverride int) DeviceReport {
 		ranked = ranked[:limit]
 	}
 	report.Domains = ranked
+
+	if len(ipTotals) > 0 {
+		ips := make([]IPCount, 0, len(ipTotals))
+		for ip, cnt := range ipTotals {
+			if cnt > 0 {
+				ips = append(ips, IPCount{IP: ip, Count: cnt})
+			}
+		}
+		sort.Slice(ips, func(i, j int) bool {
+			if ips[i].Count != ips[j].Count {
+				return ips[i].Count > ips[j].Count
+			}
+			return ips[i].IP < ips[j].IP
+		})
+		if len(ips) > limit {
+			ips = ips[:limit]
+		}
+		report.UnattributedIPs = ips
+	}
 
 	if len(inferredTotals) > 0 {
 		inferred := make([]InferredServerCount, 0, len(inferredTotals))
@@ -619,6 +654,10 @@ func (t *Tracker) PollOnce(ctx context.Context) error {
 			bucket.Attributed++
 		case 0:
 			bucket.NoDNS++
+			if bucket.UnattributedIPs == nil {
+				bucket.UnattributedIPs = make(map[string]int)
+			}
+			bucket.UnattributedIPs[dstIP]++
 			if t.ptr != nil {
 				ptrTasks = append(ptrTasks, pendingPTR{
 					mac:         mac,
@@ -629,6 +668,10 @@ func (t *Tracker) PollOnce(ctx context.Context) error {
 		default:
 			// Multiple distinct valid DNS records map to this IP for this client.
 			bucket.Ambiguous++
+			if bucket.UnattributedIPs == nil {
+				bucket.UnattributedIPs = make(map[string]int)
+			}
+			bucket.UnattributedIPs[dstIP]++
 			if t.ptr != nil {
 				ptrTasks = append(ptrTasks, pendingPTR{
 					mac:         mac,
@@ -801,6 +844,9 @@ func (t *Tracker) pruneDeviceLocked(d *persistedDevice, now time.Time) bool {
 func (t *Tracker) enforceBoundsLocked(d *persistedDevice) {
 	evictLowest(d.Buckets, t.cfg.MaxDomainsPerDevice, func(b *Bucket) map[string]int {
 		return b.Domains
+	})
+	evictLowest(d.Buckets, t.cfg.MaxUnattributedIPsPerDevice, func(b *Bucket) map[string]int {
+		return b.UnattributedIPs
 	})
 	evictLowest(d.Buckets, t.cfg.MaxInferredServersPerDevice, func(b *Bucket) map[string]int {
 		return b.InferredServers

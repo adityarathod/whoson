@@ -17,6 +17,7 @@ const storeVersion = 1
 type Bucket struct {
 	Start           time.Time      `json:"start"`
 	Domains         map[string]int `json:"domains,omitempty"`
+	UnattributedIPs map[string]int `json:"unattributed_ips,omitempty"`
 	InferredServers map[string]int `json:"inferred_servers,omitempty"`
 	Attributed      int            `json:"attributed"`
 	Ambiguous       int            `json:"ambiguous"`
@@ -117,6 +118,12 @@ func clonePersistedDevice(d *persistedDevice) *persistedDevice {
 			bc.Domains = make(map[string]int, len(b.Domains))
 			for k, v := range b.Domains {
 				bc.Domains[k] = v
+			}
+		}
+		if len(b.UnattributedIPs) > 0 {
+			bc.UnattributedIPs = make(map[string]int, len(b.UnattributedIPs))
+			for k, v := range b.UnattributedIPs {
+				bc.UnattributedIPs[k] = v
 			}
 		}
 		if len(b.InferredServers) > 0 {
