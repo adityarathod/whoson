@@ -5,3 +5,5 @@ testdata/
 /internal-docs
 .claude/
 /ouiDB.json
+whoson-domains.json
+whoson-domains.json.tmp

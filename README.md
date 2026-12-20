@@ -44,6 +44,23 @@ OUI_DB=./testdata/ouiDB.json   # optional, improves vendor lookup
 
 The server also respects `ROUTER_URL` (default `http://192.168.50.1`), `LISTEN_ADDR` (default `:8080`), and `OUI_DB`.
 
+### Domain tracking configuration (opt-in)
+
+Per-device domain tracking is **off by default** for every client and can be toggled per device in the dashboard. When enabled on a device, `whoson-server` polls in the background even while the dashboard is closed, persists only bounded aggregate counts keyed by device MAC, and clears stored results immediately when disabled.
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `DOMAIN_TRACK_STORE` | `whoson-domains.json` | Local JSON file for bounded aggregate counts across restarts |
+| `DOMAIN_TRACK_WINDOW` | `24h` | Sliding time window for ranked domain counts |
+| `DOMAIN_TRACK_POLL_INTERVAL` | `10s` | Background poll interval while at least one device is opted in |
+| `DOMAIN_TRACK_LIMIT` | `10` | Default top-N limit (adjustable per device in the UI, max `100`) |
+| `DOMAIN_TRACK_MAX_DOMAINS` | `100` | Maximum unique domains retained per device before evicting lowest counts |
+| `DOMAIN_TRACK_DNS_SOURCE` | `auto` | DNS attribution source: `auto`, `adguard`, `dnsmasq-log`, `router-log`, or `none` |
+| `DOMAIN_TRACK_DNS_TTL` | `5m` | Fallback DNS record lifetime when the source omits TTLs (e.g. `dnsmasq` logs) |
+| `DOMAIN_TRACK_PTR` | `true` | Resolve reverse DNS (PTR) server hostnames separately from domain rankings |
+| `ADGUARD_URL` | *(unset)* | AdGuard Home base URL (used via `/control/querylog` with optional `ADGUARD_USER` / `ADGUARD_PASSWORD`) |
+| `DNSMASQ_LOG_PATH` | *(unset)* | Path to a local `dnsmasq` query log file (`log-queries` or `log-queries=extra`) |
+
 ## Container
 
 Pre-built images are published to GHCR on every push to `main` and on version tags:
@@ -129,6 +146,18 @@ Device data is fetched from `/update_clients.asp`, which returns a JS file conta
 ### Block / unblock
 
 Internet access is controlled through the router's Parental Controls (MULTIFILTER) system. The current ruleset is scraped from `/ParentalControl.asp`, which embeds the MULTIFILTER nvram state as JavaScript (`MULTIFILTER_MAC`, `MULTIFILTER_ENABLE`, `MULTIFILTER_DEVICENAME`). To block, a device's enable flag is set to `2`; to unblock, it's set to `0`. The updated state is POSTed to `/start_apply.htm` with `action_script=restart_firewall`.
+
+### Opt-in domain tracking & attribution
+
+Active outbound connections are read from the router's NAT connection table (`/Main_ConnStatus_Content.asp`) and deduplicated in memory across repeated polls so each distinct outbound connection is counted once. Background requests count, and short connections that open and close between polls may be missed.
+
+Because `/Main_ConnStatus_Content.asp` exposes destination addresses rather than domain names, `whoson-server` correlates each opted-in client's recent DNS answers with its subsequent outbound connections while respecting record lifetimes (a DNS lookup alone never increments a count):
+
+- **AdGuard Home** (`ADGUARD_URL`): supplies per-client queried domains, resolved A/AAAA IPs, and exact record TTLs via `/control/querylog`.
+- **dnsmasq query log** (`DNSMASQ_LOG_PATH` or router `/Main_LogStatus_Content.asp` on firmware such as Asuswrt-Merlin with `log-queries` / `log-queries=extra`): supplies per-client queries and replies including CNAME chains.
+- **Stock ASUSWRT without DNS query logging**: only IP addresses are visible, so connections are transparently reported as unknown coverage. Reverse DNS (`PTR`) hostnames, when enabled, are shown in a separate **Inferred server hosts (PTR)** section and never mixed into the domain ranking.
+
+Tracked domain lists are hidden in Display Mode and excluded from `/api/devices`, SSR HTML, and server logs.
 
 ## OUI database
 

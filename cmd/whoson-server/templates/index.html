@@ -55,6 +55,14 @@
 let devices = {{.DevicesJSON}};
 let activeFilter = 'all';
 let privacyMode = false;
+let trackingConfig = { default_limit: 10, max_limit: 100, window_label: '24h' };
+let trackingByMAC = {};   // UPPER(mac) -> { enabled, limit }
+let domainReports = {};   // UPPER(mac) -> DeviceReport (cleared in display mode)
+let trackingPending = {}; // UPPER(mac) -> true
+
+function normMAC(mac) {
+  return String(mac || '').trim().toUpperCase();
+}
 
 // ── Filter buttons ────────────────────────────────────────
 document.querySelectorAll('.filter-btn').forEach(btn => {
@@ -93,6 +101,133 @@ function updateStats() {
   document.getElementById('nav-total').textContent    = devices.length;
 }
 
+// ── Domain tracking API ───────────────────────────────────
+async function loadTracking() {
+  try {
+    const res = await fetch('/api/devices/tracking');
+    if (!res.ok) return;
+    const data = await res.json();
+    trackingConfig = {
+      default_limit: data.default_limit || 10,
+      max_limit: data.max_limit || 100,
+      window_label: data.window_label || '24h',
+    };
+    trackingByMAC = data.devices || {};
+    if (!privacyMode) {
+      await loadTrackedReports();
+    } else {
+      domainReports = {};
+    }
+    render();
+  } catch (_) {
+    // Non-fatal: device list still renders normally.
+  }
+}
+
+async function loadTrackedReports() {
+  if (privacyMode) {
+    domainReports = {};
+    return;
+  }
+  const enabledMACs = Object.keys(trackingByMAC).filter(m => trackingByMAC[m] && trackingByMAC[m].enabled);
+  const next = {};
+  await Promise.all(enabledMACs.map(async mac => {
+    try {
+      const res = await fetch(`/api/devices/${encodeURIComponent(mac)}/domains`);
+      if (res.ok) {
+        next[mac] = await res.json();
+      }
+    } catch (_) {
+      // Ignore transient per-device fetch error.
+    }
+  }));
+  if (!privacyMode) {
+    domainReports = next;
+  }
+}
+
+async function toggleTracking(mac, name) {
+  const key = normMAC(mac);
+  const current = trackingByMAC[key];
+  const enabling = !(current && current.enabled);
+
+  if (!enabling) {
+    if (!confirm(`Stop tracking domains for ${name || mac} and clear stored results?`)) return;
+  }
+
+  trackingPending[key] = true;
+  render();
+
+  try {
+    const body = enabling
+      ? { enabled: true, limit: (current && current.limit) || trackingConfig.default_limit }
+      : { enabled: false };
+    const res = await fetch(`/api/devices/${encodeURIComponent(mac)}/domains/tracking`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.error || res.statusText);
+    }
+    const report = await res.json();
+    if (enabling) {
+      trackingByMAC[key] = { enabled: true, limit: report.limit || trackingConfig.default_limit };
+      if (!privacyMode) {
+        domainReports[key] = report;
+        // Refresh once shortly after enabling to pick up the immediate poll.
+        setTimeout(() => {
+          if (!privacyMode && trackingByMAC[key] && trackingByMAC[key].enabled) {
+            loadTrackedReports().then(render);
+          }
+        }, 1200);
+      }
+    } else {
+      delete trackingByMAC[key];
+      delete domainReports[key];
+    }
+    hideError();
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    delete trackingPending[key];
+    render();
+  }
+}
+
+async function updateTrackingLimit(mac, limitVal) {
+  const key = normMAC(mac);
+  const limit = parseInt(limitVal, 10);
+  if (!limit || limit < 1) return;
+
+  trackingPending[key] = true;
+  render();
+
+  try {
+    const res = await fetch(`/api/devices/${encodeURIComponent(mac)}/domains/tracking`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, limit }),
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.error || res.statusText);
+    }
+    const report = await res.json();
+    trackingByMAC[key] = { enabled: true, limit: report.limit || limit };
+    if (!privacyMode) {
+      domainReports[key] = report;
+    }
+    hideError();
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    delete trackingPending[key];
+    render();
+  }
+}
+
 // ── Refresh ───────────────────────────────────────────────
 async function load() {
   setLoader(true);
@@ -101,7 +236,7 @@ async function load() {
     const res = await fetch('/api/devices');
     if (!res.ok) throw new Error(await res.text());
     devices = await res.json();
-    render();
+    await loadTracking();
     hideError();
   } catch(e) {
     showError(e.message);
@@ -112,10 +247,17 @@ async function load() {
 }
 
 // ── Display mode ──────────────────────────────────────────
-function toggleDisplayMode() {
+async function toggleDisplayMode() {
   privacyMode = !privacyMode;
   document.getElementById('display-mode-btn').classList.toggle('btn-on', privacyMode);
-  render();
+  if (privacyMode) {
+    // Drop cached domain lists immediately so nothing sensitive remains in DOM or state.
+    domainReports = {};
+    render();
+  } else {
+    await loadTrackedReports();
+    render();
+  }
 }
 
 function blur(s) {
@@ -192,11 +334,126 @@ function visibleDevices() {
   });
 }
 
+function limitOptions(currentLimit) {
+  const max = trackingConfig.max_limit || 100;
+  const presets = [5, 10, 20, 50, 100].filter(n => n <= max);
+  if (currentLimit && !presets.includes(currentLimit) && currentLimit <= max) {
+    presets.push(currentLimit);
+    presets.sort((a, b) => a - b);
+  }
+  return presets.map(n =>
+    `<option value="${n}"${n === currentLimit ? ' selected' : ''}>${n}</option>`
+  ).join('');
+}
+
+function renderCoverage(cov) {
+  if (!cov) return '';
+  const total = cov.total_connections || 0;
+  const unknown = cov.unknown_connections || 0;
+  const ambiguous = cov.ambiguous_connections || 0;
+  const noDNS = cov.no_dns_connections || 0;
+  const src = cov.dns_source || 'none';
+
+  if (total === 0) {
+    const srcHint = src === 'none'
+      ? 'IPs only — configure a DNS source for domain attribution'
+      : `DNS source: ${esc(src)}`;
+    return `<div class="domain-coverage"><span>0 outbound connections</span><span class="addr-dot">·</span><span>${srcHint}</span></div>`;
+  }
+
+  const unkPct = Math.round((unknown / total) * 100);
+  const parts = [`<span>${total} conn</span>`];
+  if (unknown > 0) {
+    const reasons = [];
+    if (ambiguous > 0) reasons.push(`${ambiguous} ambiguous`);
+    if (noDNS > 0) reasons.push(`${noDNS} no DNS`);
+    const detail = reasons.length ? ` (${reasons.join(', ')})` : '';
+    parts.push(`<span class="addr-dot">·</span><span class="coverage-unknown">${unkPct}% unknown${esc(detail)}</span>`);
+  } else {
+    parts.push(`<span class="addr-dot">·</span><span>100% attributed</span>`);
+  }
+  return `<div class="domain-coverage">${parts.join('')}</div>`;
+}
+
+function renderDomainPanel(d, status) {
+  // Never render tracked domains or inferred server hosts in Display Mode.
+  if (privacyMode || !status || !status.enabled) return '';
+
+  const key = normMAC(d.mac);
+  const report = domainReports[key];
+  const windowLabel = (report && report.window_label) || trackingConfig.window_label || '24h';
+  const limit = (report && report.limit) || status.limit || trackingConfig.default_limit || 10;
+  const isPending = !!trackingPending[key];
+
+  let listHTML = '<div class="domain-empty">Loading…</div>';
+  let coverageHTML = '';
+  let inferredHTML = '';
+  let noteText = 'Counts distinct outbound connections observed per poll window. Background requests count; short connections that open and close between polls may be missed.';
+
+  if (report) {
+    noteText = report.note || noteText;
+    const domains = report.domains || [];
+    if (domains.length === 0) {
+      listHTML = `<div class="domain-empty">No attributed domains in the last ${esc(windowLabel)}.</div>`;
+    } else {
+      listHTML = `
+        <div class="domain-list">
+          <div class="domain-list-head"><span>Domain</span><span>Connections</span></div>
+          ${domains.map(item => `
+            <div class="domain-row">
+              <span class="domain-name" title="${esc(item.domain)}">${esc(item.domain)}</span>
+              <span class="domain-count">${item.count}</span>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    coverageHTML = renderCoverage(report.coverage);
+
+    const inferred = report.inferred_servers || [];
+    if (inferred.length > 0) {
+      inferredHTML = `
+        <div class="inferred-section">
+          <div class="inferred-title">Inferred server hosts (PTR)</div>
+          <div class="inferred-sub">Reverse DNS only — shared IPs may serve multiple unrelated domains.</div>
+          ${inferred.map(item => `
+            <div class="inferred-row">
+              <span class="domain-name" title="${esc(item.host)}">${esc(item.host)}</span>
+              <span class="domain-count">${item.count}</span>
+            </div>`).join('')}
+        </div>`;
+    }
+  }
+
+  return `
+  <div class="domain-panel" data-domain-panel="${esc(d.mac)}">
+    <div class="domain-header">
+      <div class="domain-title-wrap">
+        <span class="domain-title">Top Domains</span>
+        <span class="domain-window">${esc(windowLabel)}</span>
+      </div>
+      <label class="domain-limit-wrap">
+        Top
+        <select class="domain-limit-select" data-limit-mac="${esc(d.mac)}"${isPending ? ' disabled' : ''}>
+          ${limitOptions(limit)}
+        </select>
+      </label>
+    </div>
+    ${listHTML}
+    ${coverageHTML}
+    ${inferredHTML}
+    <div class="domain-note">${esc(noteText)}</div>
+  </div>`;
+}
+
 function renderCard(d) {
   const stateClass  = d.online ? 'dc-online' : 'dc-offline';
   const blockedClass = d.blocked  ? ' dc-blocked'  : '';
   const pendingClass = d._pending ? ' dc-pending'  : '';
   const conn = connInfo(d.connectivity);
+  const key = normMAC(d.mac);
+  const trackStatus = trackingByMAC[key];
+  const isTracking = !!(trackStatus && trackStatus.enabled);
+  const isTrackPending = !!trackingPending[key];
 
   const blockedBadge = d.blocked
     ? '<span class="badge badge-blocked">Blocked</span>'
@@ -213,6 +470,13 @@ function renderCard(d) {
     ? `<span class="addr-dot">·</span><span>${sigBars(d.rssi)}${esc(d.rssi)} dBm</span>`
     : '';
 
+  let trackBtn;
+  if (isTrackPending) {
+    trackBtn = '<button class="btn-track" disabled><span class="spinner">↻</span> Track Domains</button>';
+  } else {
+    trackBtn = `<button class="btn-track${isTracking ? ' is-on' : ''}" data-track-mac="${esc(d.mac)}" data-name="${esc(d.name||d.mac)}" aria-pressed="${isTracking ? 'true' : 'false'}"><span class="track-dot"></span>Track Domains</button>`;
+  }
+
   let btn;
   if (d._pending) {
     btn = '<button class="btn-pending" disabled><span class="spinner">↻</span></button>';
@@ -221,6 +485,8 @@ function renderCard(d) {
   } else {
     btn = `<button class="btn-block" data-mac="${esc(d.mac)}" data-name="${esc(d.name||d.mac)}" data-op="block">Block</button>`;
   }
+
+  const domainPanel = renderDomainPanel(d, trackStatus);
 
   return `
 <div class="device-card ${stateClass}${blockedClass}${pendingClass}">
@@ -239,7 +505,8 @@ function renderCard(d) {
       ${rssiPart}
     </div>
   </div>
-  <div class="card-footer">${btn}</div>
+  ${domainPanel}
+  <div class="card-footer">${trackBtn}${btn}</div>
 </div>`.trim();
 }
 
@@ -255,10 +522,17 @@ function render() {
   attachListeners();
 }
 
-// ── Block / Unblock ───────────────────────────────────────
+// ── Listeners & Block / Unblock ───────────────────────────
 function attachListeners() {
-  document.getElementById('grid').querySelectorAll('button[data-op]').forEach(btn => {
+  const grid = document.getElementById('grid');
+  grid.querySelectorAll('button[data-op]').forEach(btn => {
     btn.addEventListener('click', () => action(btn.dataset.mac, btn.dataset.op, btn.dataset.name));
+  });
+  grid.querySelectorAll('button[data-track-mac]').forEach(btn => {
+    btn.addEventListener('click', () => toggleTracking(btn.dataset.trackMac, btn.dataset.name));
+  });
+  grid.querySelectorAll('select[data-limit-mac]').forEach(sel => {
+    sel.addEventListener('change', () => updateTrackingLimit(sel.dataset.limitMac, sel.value));
   });
 }
 
@@ -287,7 +561,8 @@ async function action(mac, op, name) {
   }
 }
 
-// Hydrate SSR-rendered buttons on first load.
+// Hydrate SSR-rendered buttons and load opt-in domain tracking state on first load.
 attachListeners();
+loadTracking();
 </script>
 {{end}}
